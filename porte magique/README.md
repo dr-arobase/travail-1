@@ -123,13 +123,27 @@ connexion des 2 objets ALIOT à leur projet. Avec `--logiciel`, seulement les te
 
 ## Limites observées (tests en conditions réelles)
 
-À compléter après les tests. Points à vérifier :
+### Ce qui a été mesuré
 
-- **Éclairage** : en contre-jour ou dans le noir, la main n'est pas détectée.
-- **Distance** : à plus de 2 m environ, la main est trop petite pour compter les doigts.
-- **Fausses détections** : une main qui passe vite est ignorée grâce au maintien de 0,7 s. Le pouce sur le côté (ni levé ni baissé) est volontairement ignoré.
-- **Pouce levé / baissé** : il faut garder les 4 autres doigts bien pliés.
-- **Vitesse** : environ 15 à 25 images par seconde sur PC, moins sur Raspberry Pi.
+| Test | Résultat |
+|---|---|
+| Les 9 gestes avec une vraie main (webcam du PC) | Tous reconnus et suivis de la bonne action (journal du programme) |
+| Vitesse de la détection (webcam du PC) | **27,8 images par seconde** |
+| Temps de réaction | Environ **0,7 s** (le geste doit être tenu) + 0,1 s pour l'Arduino |
+| Servo | Passe de 155° (fermée) à 60° (ouverte) en environ **1,4 s** |
+| Commandes Arduino (LED, LCD, buzzer, servo, système ON/OFF) | Toutes vérifiées avec la réponse réelle de la carte (`tester_tout.py` : 53 / 53) |
+| Tableaux de bord ALIOT | Les 2 objets (`porte_magique`, `rasp_door`) connectés et reliés à leur projet |
+
+### Limites
+
+- **Éclairage** : MediaPipe a besoin de voir la main. En contre-jour (fenêtre derrière la personne) ou dans une pièce sombre, la main est mal ou pas détectée.
+- **Distance** : plus la main est loin, plus elle est petite à l'image et plus le comptage des doigts se trompe. Il faut rester assez près de la caméra.
+- **Fausses détections** : une main qui passe vite devant la caméra ne déclenche rien grâce au maintien de 0,7 s. Un geste ambigu (auriculaire seul, pouce sur le côté) est volontairement ignoré.
+- **Pouce levé / baissé** : il faut garder les 4 autres doigts bien pliés, sinon le geste est compté comme « 1 doigt » ou ignoré.
+- **Deux personnes** : si 2 mains sont visibles sans être toutes les deux ouvertes, seule la main la plus proche (la plus grande à l'image) est utilisée.
+- **Matériel** : le bouton faisait de faux appuis au démarrage de la carte (corrigé dans le code), et un bouton à 4 pattes mal tourné reste « appuyé » en permanence. Le servo alimenté par le 5V de l'Arduino peut faire redémarrer la carte : mieux vaut l'alimenter à part.
+- **Port série** : un seul programme peut utiliser l'Arduino à la fois. Si le Moniteur série est ouvert, la porte attend et se reconnecte toute seule dès que le port est libre.
+- **Raspberry Pi** : le programme prend en charge la caméra du Pi (picamera2), mais les tests ont été faits sur PC. Sur le Pi, la détection sera plus lente qu'avec un PC.
 
 ## Itération 2 : ALIOT
 
