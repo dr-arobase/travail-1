@@ -25,8 +25,8 @@ VOIX_ACTIVE = True
 PHRASE_BIENVENUE = "Yokoso {nom}"
 PHRASE_REFUS = "Accès refusé"
 
-# Reconnaissance faciale (LBPH : plus la « distance » est petite, plus c'est sûr)
-SEUIL_CONFIANCE = 70           # au-dessus -> visage inconnu
+# Reconnaissance faciale (FaceNet + distance cosinus, entre 0 et 2)
+SEUIL_DISTANCE_VISAGE = 0.35   # à calibrer avec des visages connus et inconnus
 IMAGES_CONSECUTIVES = 3        # nb d'images où la même personne doit être reconnue
 DUREE_RECONNAISSANCE = 5.0     # secondes avant de refuser l'accès
 NB_IMAGES_ENREGISTREMENT = 30  # photos prises par personne avec enregistrer_visage.py

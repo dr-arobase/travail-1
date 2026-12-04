@@ -8,7 +8,7 @@ avec une mélodie et un arc-en-ciel lumineux… ou refuse l'accès.
 arduino/porte_magique/porte_magique.ino   Code Arduino
 python/main.py                             Programme principal (caméra + reconnaissance + tableau de bord)
 python/enregistrer_visage.py               Enregistre le visage d'une personne autorisée
-python/reconnaissance.py                   Détection (Haar) et reconnaissance (LBPH) de visages
+python/reconnaissance.py                   Détection (Haar), embeddings FaceNet (PyTorch) et identification (scikit-learn)
 python/lien_arduino.py                     Communication série avec l'Arduino
 python/camera.py                           Caméra Raspberry Pi (picamera2) ou webcam (OpenCV)
 python/config.py                           Paramètres (port série, caméra, seuils)
@@ -101,8 +101,12 @@ Le port de l'Arduino est détecté automatiquement. Sinon, le mettre dans `confi
 avant de lancer le Python, sinon le port est occupé.
 
 **Réglage de la reconnaissance** : le nombre entre parenthèses à côté du nom est la « distance »
-LBPH (plus petit = plus sûr). Si une personne enregistrée est refusée, augmenter
-`SEUIL_CONFIANCE` dans `config.py` (ex. 80) ; si un inconnu est accepté, le baisser (ex. 60).
+cosinus entre le visage et sa photo d'inscription (plus petit = plus proche). Le seuil de départ
+est `SEUIL_DISTANCE_VISAGE = 0.35` dans `config.py`. Il faut le calibrer avec des prises de vue
+distinctes de celles d'inscription et des personnes non inscrites : l'augmenter facilite la
+reconnaissance des inscrits, le baisser rend le refus plus strict. Au premier lancement, FaceNet
+télécharge ses poids préentraînés et les garde dans le cache local; ce téléchargement nécessite
+une connexion Internet.
 
 ## Scénario pour la vidéo de démonstration
 
