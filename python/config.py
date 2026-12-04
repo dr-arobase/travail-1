@@ -28,5 +28,6 @@ PHRASE_REFUS = "Accès refusé"
 # Reconnaissance faciale (FaceNet + distance cosinus, entre 0 et 2)
 SEUIL_DISTANCE_VISAGE = 0.35   # à calibrer avec des visages connus et inconnus
 IMAGES_CONSECUTIVES = 3        # nb d'images où la même personne doit être reconnue
+DELAI_REOUVERTURE_S = 8.0      # évite de renvoyer OPEN plusieurs fois de suite
 DUREE_RECONNAISSANCE = 5.0     # secondes avant de refuser l'accès
 NB_IMAGES_ENREGISTREMENT = 30  # photos prises par personne avec enregistrer_visage.py

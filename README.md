@@ -38,8 +38,9 @@ Tous les GND sont communs. LED RGB à cathode commune par défaut ; si c'est une
 3. **Présence** (PIR) : LED bleue, LCD « Bonjour ! Approchez-vous ».
 4. **Approche** (ultrason < 40 cm) : l'Arduino envoie `EVT:VISAGE_DEMANDE`, LCD « Regardez la camera ».
    Le Python analyse le visage pendant 5 s maximum.
-5. **Visage reconnu** (3 images de suite) : photo `photos/autorise_<nom>_...jpg`, le Python envoie
-   `OPEN:<nom>` → la porte s'ouvre lentement, mélodie magique, arc-en-ciel, LCD « Bienvenue <nom> »,
+5. **Visage reconnu** (3 images de suite) : même sans demande du capteur, le Python prend une photo
+   `photos/autorise_<nom>_...jpg`, envoie `OPEN:<nom>` → la porte s'ouvre lentement, mélodie magique,
+   arc-en-ciel, LCD « Bienvenue <nom> »,
    et la porte dit « Yokoso <nom> » (synthèse vocale, phrases modifiables dans `config.py`).
    Elle se referme après 5 s, sauf si quelqu'un est encore dans le passage.
 6. **Visage inconnu** : photo `photos/inconnu_...jpg`, `DENY` → LED rouge clignotante, son grave,

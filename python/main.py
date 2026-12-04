@@ -56,6 +56,9 @@ class PorteMagique:
         self.visages = []              # résultat de la dernière analyse
         self.fin_reconnaissance = None # heure limite quand une reconnaissance est en cours
         self.compteurs = {}            # nom -> nb d'images consécutives reconnues
+        self.acces_accorde = False     # évite de renvoyer OPEN tant que le visage reste là
+        self.dernier_visage_autorise = 0.0
+        self.derniere_ouverture = 0.0
         self.nb_photos = 0
 
         self.journaliser("DEMARRAGE", f"camera={self.camera.nom}, port={self.arduino.port}, "
@@ -104,21 +107,34 @@ class PorteMagique:
         self.journaliser("RECONNAISSANCE_DEBUT")
 
     def suivre_reconnaissance(self, image):
-        """Appelée à chaque image pendant une reconnaissance."""
+        """Ouvre dès qu'un visage autorisé est stable, avec ou sans capteur."""
+        maintenant = time.time()
         noms = {nom for (*_, nom, _) in self.visages if nom is not None}
-        # On ne garde que les personnes vues sur cette image (images consécutives)
+        # Cette méthode tourne sur chaque image : le capteur n'est plus
+        # nécessaire pour démarrer la reconnaissance d'une personne autorisée.
         self.compteurs = {nom: self.compteurs.get(nom, 0) + 1 for nom in noms}
 
+        if noms:
+            self.dernier_visage_autorise = maintenant
+        elif maintenant - self.dernier_visage_autorise > 2.0:
+            self.acces_accorde = False
+
         for nom, compte in self.compteurs.items():
-            if compte >= config.IMAGES_CONSECUTIVES:
+            delai_reouverture = getattr(config, "DELAI_REOUVERTURE_S", 8.0)
+            if (compte >= config.IMAGES_CONSECUTIVES
+                    and not self.acces_accorde
+                    and maintenant - self.derniere_ouverture >= delai_reouverture):
                 self.fin_reconnaissance = None
                 photo = self.prendre_photo(image, f"autorise_{en_ascii(nom)}")
                 self.arduino.envoyer(f"OPEN:{en_ascii(nom)[:16]}")
                 self.journaliser("ACCES_AUTORISE", f"{nom} ({photo})")
                 parler(config.PHRASE_BIENVENUE.format(nom=nom))
+                self.acces_accorde = True
+                self.derniere_ouverture = maintenant
                 return
 
-        if time.time() > self.fin_reconnaissance:
+        if (self.fin_reconnaissance is not None
+                and maintenant > self.fin_reconnaissance):
             self.fin_reconnaissance = None
             photo = self.prendre_photo(image, "inconnu")
             self.arduino.envoyer("DENY")
@@ -232,8 +248,7 @@ class PorteMagique:
                     continue
                 self.visages = self.reconnaisseur.analyser(image)
                 self.traiter_messages()
-                if self.fin_reconnaissance is not None:
-                    self.suivre_reconnaissance(image)
+                self.suivre_reconnaissance(image)
                 if self.enregistreur is not None:
                     self.enregistreur.write(image)
 
