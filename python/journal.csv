@@ -40,3 +40,5 @@ horodatage,evenement,details
 2026-12-04 13:29:08,DEMARRAGE,"camera=Webcam OpenCV #0, port=COM4, personnes=['Junior']"
 2026-12-04 13:29:11,ACCES_AUTORISE,Junior (autorise_Junior_20261204_132911.jpg)
 2026-12-04 13:29:20,ACCES_AUTORISE,Junior (autorise_Junior_20261204_132920.jpg)
+2026-12-04 13:50:23,DEMARRAGE,"camera=Webcam OpenCV #0, port=COM4, personnes=['Junior']"
+2026-12-04 13:52:39,ACCES_AUTORISE,Junior (autorise_Junior_20261204_135239.jpg)

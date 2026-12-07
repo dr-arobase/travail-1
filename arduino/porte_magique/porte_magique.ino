@@ -4,16 +4,14 @@
  * La porte s'ouvre toute seule quand la caméra (Raspberry Pi / ordinateur)
  * reconnaît un visage autorisé.
  *
- * Composants (8 capteurs/actionneurs) :
+ * Composants (7 capteurs/actionneurs) :
  *   1. Bouton poussoir       -> active / désactive la porte
- *   2. Capteur PIR           -> détecte une présence et réveille la porte
- *   3. Capteur ultrason      -> déclenche la reconnaissance quand on s'approche,
- *                               et empêche la porte de se refermer sur quelqu'un
- *   4. Servomoteur           -> ouvre / ferme la porte (mouvement lent et fluide)
- *   5. LED RGB               -> effets lumineux (veille, analyse, arc-en-ciel, refus)
- *   6. Buzzer                -> mélodie magique, son de refus
- *   7. Afficheur LCD I2C     -> messages (« Bienvenue Marie », « Acces refuse »...)
- *   8. LED d'état            -> système ON / OFF
+ *   2. Capteur ultrason      -> détecte la présence devant la porte
+ *   3. Servomoteur           -> ouvre / ferme la porte (mouvement lent et fluide)
+ *   4. LED rouge et verte    -> indiquent l'état de la porte
+ *   5. Buzzer                -> mélodie magique, son de refus
+ *   6. Afficheur LCD I2C     -> messages (« Bienvenue », « Acces refuse »...)
+ *   7. LED d'état intégrée   -> système ON / OFF
  *
  * Communication série (9600 bauds) avec le Raspberry Pi / l'ordinateur :
  *   Arduino -> PC : EVT:<evenement>, STATUS:<cle=valeur,...>, INFO:<texte>
@@ -27,20 +25,17 @@
 #include <LiquidCrystal_I2C.h>
 
 // ---------- Broches ----------
-const uint8_t PIN_BOUTON   = 2;
-const uint8_t PIN_PIR      = 3;
-const uint8_t PIN_TRIG     = 4;
-const uint8_t PIN_ECHO     = 5;
-const uint8_t PIN_BUZZER   = 8;
+const uint8_t PIN_BOUTON   = 8;
+const uint8_t PIN_TRIG     = 3;
+const uint8_t PIN_ECHO     = 2;
+const uint8_t PIN_BUZZER   = 4;
 const uint8_t PIN_SERVO    = 9;
-const uint8_t PIN_RGB_R    = 10;
-const uint8_t PIN_RGB_V    = 11;
-const uint8_t PIN_RGB_B    = 12;
+const uint8_t PIN_LED_ROUGE = 6;
+const uint8_t PIN_LED_VERTE = 7;
 const uint8_t PIN_LED_ETAT = 13;
 // LCD I2C : SDA -> A4, SCL -> A5
 
 // ---------- Paramètres ----------
-const bool RGB_ANODE_COMMUNE      = false;  // true si la patte commune de la LED RGB va au 5V
 const int  DIST_RECONNAISSANCE_CM = 40;     // on lance la reconnaissance sous cette distance
 const int  DIST_SECURITE_CM       = 15;     // la porte ne se ferme pas si quelqu'un est si proche
 const int  ANGLE_FERME            = 0;
@@ -102,13 +97,11 @@ void setup() {
   Serial.begin(9600);
 
   pinMode(PIN_BOUTON, INPUT_PULLUP);
-  pinMode(PIN_PIR, INPUT);
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
   pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_RGB_R, OUTPUT);
-  pinMode(PIN_RGB_V, OUTPUT);
-  pinMode(PIN_RGB_B, OUTPUT);
+  pinMode(PIN_LED_ROUGE, OUTPUT);
+  pinMode(PIN_LED_VERTE, OUTPUT);
   pinMode(PIN_LED_ETAT, OUTPUT);
 
   porte.attach(PIN_SERVO);
@@ -121,7 +114,7 @@ void setup() {
   lcd.setCursor(0, 1);
   lcd.print("Demarrage...");
   delay(1000);
-  setCouleur(false, false, false);
+  setLeds(false, false);
 
   Serial.println(F("INFO:Arduino pret"));
   envoyerStatus();
@@ -136,7 +129,7 @@ void loop() {
   if (maintenant - tCapteurs >= PERIODE_CAPTEURS) {
     tCapteurs = maintenant;
     distanceCm = lireDistanceCm();
-    presence = digitalRead(PIN_PIR) == HIGH || distanceCm <= DIST_RECONNAISSANCE_CM;
+    presence = distanceCm <= DIST_RECONNAISSANCE_CM;
     if (presence) tDernierePresence = maintenant;
   }
 
@@ -295,11 +288,10 @@ void gererMelodie() {
   tNote = millis();
 }
 
-// ---------- LED RGB et LED d'état ----------
-void setCouleur(bool r, bool v, bool b) {
-  digitalWrite(PIN_RGB_R, r != RGB_ANODE_COMMUNE);
-  digitalWrite(PIN_RGB_V, v != RGB_ANODE_COMMUNE);
-  digitalWrite(PIN_RGB_B, b != RGB_ANODE_COMMUNE);
+// ---------- LED rouge, LED verte et LED d'état ----------
+void setLeds(bool rouge, bool verte) {
+  digitalWrite(PIN_LED_ROUGE, rouge);
+  digitalWrite(PIN_LED_VERTE, verte);
 }
 
 void gererLeds() {
@@ -307,33 +299,27 @@ void gererLeds() {
   digitalWrite(PIN_LED_ETAT, systemeActif);
 
   if (!systemeActif) {
-    setCouleur(false, false, false);
+    setLeds(true, false);
     return;
   }
   switch (etat) {
-    case VEILLE: {         // petit éclat violet toutes les 2 s
-      bool eclat = t % 2000 < 100;
-      setCouleur(eclat, false, eclat);
+    case VEILLE:           // porte fermée
+      setLeds(true, false);
       break;
-    }
     case PRESENCE:
-      setCouleur(false, false, true);              // bleu
+      setLeds(true, true);
       break;
-    case RECONNAISSANCE: {                         // bleu / cyan qui alterne
+    case RECONNAISSANCE: { // rouge clignotant pendant l'analyse
       bool phase = (t / 250) % 2;
-      setCouleur(false, phase, true);
+      setLeds(phase, false);
       break;
     }
-    case OUVERTE: {        // arc-en-ciel
-      static const uint8_t ARC[6][3] = {
-        {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}, {1, 0, 1}};
-      const uint8_t* c = ARC[(t / 150) % 6];
-      setCouleur(c[0], c[1], c[2]);
+    case OUVERTE:
+      setLeds(false, true);
       break;
-    }
     case REFUSEE: {        // rouge clignotant
       bool allume = (t / 200) % 2;
-      setCouleur(allume, false, false);
+      setLeds(allume, false);
       break;
     }
   }
@@ -346,6 +332,10 @@ void afficher(const String& ligne1, const String& ligne2) {
   lcd.print(ligne1.substring(0, 16));
   lcd.setCursor(0, 1);
   lcd.print(ligne2.substring(0, 16));
+  Serial.print(F("LCD:"));
+  Serial.print(ligne1.substring(0, 16));
+  Serial.print('|');
+  Serial.println(ligne2.substring(0, 16));
 }
 
 void majAffichage() {
@@ -371,7 +361,7 @@ void lireSerie() {
       tampon.trim();
       traiterCommande(tampon);
       tampon = "";
-    } else if (tampon.length() < 32) {
+  } else if (tampon.length() < 48) {
       tampon += c;
     }
   }
@@ -390,6 +380,15 @@ void traiterCommande(const String& cmd) {
     basculerSysteme();
   } else if (cmd == "STATUS") {
     envoyerStatus();
+  } else if (cmd.startsWith("MSG:")) {
+    String texte = cmd.substring(4);
+    int separateur = texte.indexOf('|');
+    if (separateur >= 0) {
+      afficher(texte.substring(0, separateur), texte.substring(separateur + 1));
+    } else {
+      afficher(texte, "");
+    }
+    Serial.println(F("EVT:LCD_MESSAGE"));
   } else if (cmd.length() > 0) {
     Serial.print(F("INFO:Commande inconnue "));
     Serial.println(cmd);
