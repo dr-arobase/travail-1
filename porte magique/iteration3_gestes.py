@@ -8,7 +8,7 @@ Le geste et l'état de la porte sont aussi publiés sur le tableau de bord
 ALIOT (tableau_aliot.py).
 
 Gestes reconnus :
-    Main ouverte (5 doigts)   -> ouvrir la porte (servo de 155° à 60°) + mélodie
+    Main ouverte (5 doigts)   -> ouvrir la porte (servo de 148° à 52°) + mélodie
                                  (porte verrouillée : accès refusé)
     Poing fermé (0 doigt)     -> fermer la porte
     1 doigt (index)           -> LED rouge
@@ -41,6 +41,7 @@ import mediapipe as mp
 import mediapipe.python.solution_base as mp_solution_base
 
 import porte_utils
+from camera import Camera
 import tableau_aliot
 from quickHand import HandDetector
 
@@ -48,7 +49,6 @@ from quickHand import HandDetector
 # ---------- Réglages ----------
 MAINTIEN_S = 0.7          # durée pendant laquelle un geste doit être tenu
 DELAI_ENTRE_ACTIONS = 1.0 # temps minimum entre deux actions
-LARGEUR, HAUTEUR = 640, 480
 FENETRE = "Porte magique - gestes"
 
 # Couleurs (B, G, R)
@@ -75,42 +75,6 @@ def corriger_chemin_mediapipe():
         print("Copie des modèles MediaPipe vers", cible, "...")
         shutil.copytree(dossier / "modules", cible, dirs_exist_ok=True)
     mp_solution_base.__file__ = str(racine / "mediapipe" / "python" / "solution_base.py")
-
-
-# ---------- Caméra : Raspberry Pi (picamera2) ou webcam (OpenCV) ----------
-class Camera:
-    def __init__(self):
-        self.picam = None
-        self.webcam = None
-        try:
-            from picamera2 import Picamera2
-            self.picam = Picamera2()
-            config = self.picam.create_preview_configuration(
-                main={"size": (LARGEUR, HAUTEUR), "format": "RGB888"})  # ordre BGR pour OpenCV
-            self.picam.configure(config)
-            self.picam.start()
-            self.nom = "Camera Raspberry Pi"
-        except Exception:
-            self.picam = None
-            self.webcam = cv2.VideoCapture(0)
-            self.webcam.set(cv2.CAP_PROP_FRAME_WIDTH, LARGEUR)
-            self.webcam.set(cv2.CAP_PROP_FRAME_HEIGHT, HAUTEUR)
-            if not self.webcam.isOpened():
-                raise RuntimeError("Caméra introuvable ou occupée (fermer l'app Caméra, Teams...).")
-            self.nom = "Webcam"
-        print(f"Caméra : {self.nom}")
-
-    def lire(self):
-        if self.picam is not None:
-            return self.picam.capture_array()
-        ok, image = self.webcam.read()
-        return image if ok else None
-
-    def fermer(self):
-        if self.picam is not None:
-            self.picam.stop()
-        if self.webcam is not None:
-            self.webcam.release()
 
 
 # ---------- Reconnaissance du geste ----------

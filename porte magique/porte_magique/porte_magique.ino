@@ -1,13 +1,23 @@
 /*
- * Itérations 2 et 3 - Porte magique (côté Arduino)
+ * Itérations 2, 3 et 4 - Porte magique (côté Arduino)
+ * Mélange de la porte magique d'origine (version d'Ernst Junior, faite pour la
+ * reconnaissance faciale) et de la version des itérations 2 et 3.
  *
  * Itération 2 : iteration2.py (tableau de bord ALIOT) envoie les commandes.
  * Itération 3 : iteration3_gestes.py reconnaît les gestes de la main (MediaPipe)
  *               et envoie les MÊMES commandes série : OPEN, CLOSE, TOGGLE,
  *               LED:..., BUZZER:..., BUZZ:..., MSG:...
+ * Itération 4 : iteration4_visage.py envoie AUTO:OFF (mode visage). Quand quelqu'un
+ *               s'approche à moins de 40 cm, l'Arduino passe en RECONNAISSANCE
+ *               (LCD « Regardez la camera », LED rouge qui clignote) et envoie
+ *               EVT:VISAGE_DEMANDE. Le PC répond OPEN:<nom> ou DENY. Sans réponse
+ *               en 8 s, l'accès est refusé. Il faut reculer pour réessayer.
  *
- * Broches (montage réel) : TRIG 3, ECHO 2, buzzer 4, LED rouge 6,
- *                          LED verte 7, servo 9, bouton 10, LCD I2C SDA A4 / SCL A5
+ * Dans tous les modes : la porte ne se referme pas sur quelqu'un à moins de 15 cm.
+ *
+ * Broches (montage réel) : TRIG 3, ECHO 2, buzzer 4, LED rouge 6, LED verte 7,
+ *                          servo 9, LED d'état 13 (intégrée), bouton entre 8 et A2,
+ *                          LCD I2C SDA A4 / SCL A5
  *
  * Matériel :
  *   1. Afficheur LCD I2C 16x2   -> messages (« Bienvenue Massyle », « Acces refuse »...)
@@ -16,7 +26,7 @@
  *   4. Buzzer                   -> mélodie d'ouverture, son de refus, alarme
  *   5. Capteur ultrason HC-SR04 -> détecte une personne devant la porte
  *   6. Bouton poussoir          -> active / désactive le système
- *   7. Servomoteur SG90         -> ouvre la porte lentement (155° fermée -> 60° ouverte)
+ *   7. Servomoteur SG90         -> ouvre la porte lentement (ANGLE_FERME -> ANGLE_OUVERT)
  *
  * Communication série (9600 bauds) avec le PC (iteration2.py) :
  *   Arduino -> PC : STATUS:actif=1,etat=VEILLE,presence=0,distance=120,angle=0,ledR=0,ledV=0
@@ -24,7 +34,8 @@
  *   PC -> Arduino : OPEN:<nom>, CLOSE, DENY, TOGGLE, STATUS,
  *                   MSG:<ligne1>|<ligne2>, BUZZ:<frequence> (BUZZ:0 = silence),
  *                   BUZZER:ON/OFF, LED:ROUGE:ON/OFF, LED:VERTE:ON/OFF,
- *                   LED:OFF, LED:AUTO
+ *                   LED:OFF, LED:AUTO, SERVO:<angle> (réglage du servo),
+ *                   AUTO:ON/OFF (ouverture automatique par l'ultrason ; OFF à l'itération 4)
  *
  * Bibliothèques : Servo (incluse), LiquidCrystal I2C (Frank de Brabander)
  */
@@ -34,38 +45,43 @@
 #include <LiquidCrystal_I2C.h>
 
 // ---------- Broches ----------
-const uint8_t PIN_BOUTON    = 10;  // broche 10, l'autre patte du bouton va au GND
+const uint8_t PIN_BOUTON    = 8;   // une patte du bouton sur la broche 8...
+const uint8_t PIN_BOUTON_GND = A2;  // ...l'autre sur A2, qui sert de GND (sortie à 0 V)
 const uint8_t PIN_TRIG      = 3;
 const uint8_t PIN_ECHO      = 2;
 const uint8_t PIN_BUZZER    = 4;
 const uint8_t PIN_LED_ROUGE = 6;
 const uint8_t PIN_LED_VERTE = 7;
 const uint8_t PIN_SERVO     = 9;   // fil signal (orange/jaune) du servo
+const uint8_t PIN_LED_ETAT  = 13;  // LED intégrée à la carte : système ON / OFF
 // LCD I2C : SDA -> A4, SCL -> A5
 
 // ---------- Paramètres ----------
-const int DIST_PRESENCE_CM = 5;             // porte ouverte si un objet est sous cette distance
-const int  ANGLE_FERME  = 155;               // position du servo porte fermée
-const int  ANGLE_OUVERT = 60;                // position du servo porte ouverte (95° de rotation)
+const int DIST_PRESENCE_CM = 5;             // ouverture automatique : objet sous cette distance
+const int DIST_RECONNAISSANCE_CM = 40;      // mode visage : on demande le visage sous cette distance
+const int DIST_SECURITE_CM = 15;            // la porte ne se ferme pas sur quelqu'un si proche
+const unsigned long DELAI_REPONSE_PC    = 8000;  // mode visage : sans réponse du PC, accès refusé
+const int  ANGLE_FERME  = 148;               // position du servo porte fermée (réglée avec reglage_servo.py)
+const int  ANGLE_OUVERT = 52;                // position du servo porte ouverte (réglée avec reglage_servo.py)
 const unsigned long PAS_SERVO_MS        = 15;    // vitesse : 1 degré toutes les 15 ms
 const unsigned long DUREE_OUVERTURE     = 5000;
 const unsigned long DUREE_REFUS         = 3000;
 const unsigned long DELAI_RETOUR_VEILLE = 10000;
 const unsigned long PERIODE_CAPTEUR     = 100;
-const unsigned long PERIODE_STATUS      = 1000;
+const unsigned long PERIODE_STATUS      = 500;   // état envoyé au PC 2 fois par seconde
 const unsigned long ANTI_REBOND         = 50;
 
 // ---------- Mélodies (fréquences en Hz) ----------
-const int MELODIE_OUVERTURE[] = {523, 659, 784, 1047};
-const int MELODIE_REFUS[]     = {330, 220};
+const int MELODIE_MAGIQUE[] = {523, 659, 784, 1047, 1319, 1568, 2093};  // arpège do majeur
+const int MELODIE_REFUS[]   = {330, 220};
 
 // ---------- Objets ----------
 LiquidCrystal_I2C lcd(0x27, 16, 2);  // essayer 0x3F si l'écran reste vide
 Servo servoPorte;
 
 // ---------- État ----------
-enum Etat { VEILLE, PRESENCE, OUVERTE, REFUSEE };
-const char* NOMS_ETAT[] = {"VEILLE", "PRESENCE", "OUVERTE", "REFUSEE"};
+enum Etat { VEILLE, PRESENCE, RECONNAISSANCE, OUVERTE, REFUSEE };
+const char* NOMS_ETAT[] = {"VEILLE", "PRESENCE", "RECONNAISSANCE", "OUVERTE", "REFUSEE"};
 Etat etat = VEILLE;
 
 bool systemeActif = false;
@@ -74,6 +90,8 @@ bool ledRouge = false;
 bool ledVerte = false;
 bool buzzerActif = false;
 bool ledsAutomatiques = true;
+bool ouvertureAuto = true;      // false = mode visage : seul le PC (visage reconnu) ouvre la porte
+bool reconnaissanceArmee = true; // mode visage : il faut reculer avant une nouvelle tentative
 int  distanceCm = 999;
 int  angle = ANGLE_FERME;        // angle réel du servo
 int  angleCible = ANGLE_FERME;   // angle vers lequel le servo avance
@@ -104,6 +122,8 @@ String tampon = "";
 void setup() {
   Serial.begin(9600);
 
+  pinMode(PIN_BOUTON_GND, OUTPUT);     // A2 à 0 V : joue le rôle du GND pour le bouton
+  digitalWrite(PIN_BOUTON_GND, LOW);
   pinMode(PIN_BOUTON, INPUT_PULLUP);
   etatBoutonStable = HIGH;
   dernierEtatBouton = HIGH;
@@ -112,6 +132,7 @@ void setup() {
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LED_ROUGE, OUTPUT);
   pinMode(PIN_LED_VERTE, OUTPUT);
+  pinMode(PIN_LED_ETAT, OUTPUT);
 
   servoPorte.attach(PIN_SERVO);
   servoPorte.write(ANGLE_FERME);   // porte fermée au démarrage
@@ -142,8 +163,11 @@ void loop() {
   if (maintenant - tCapteur >= PERIODE_CAPTEUR) {
     tCapteur = maintenant;
     distanceCm = lireDistanceCm();
-    presence = distanceCm <= DIST_PRESENCE_CM;
+    // Mode visage : quelqu'un à moins de 40 cm est devant la porte.
+    // Ouverture automatique : il faut un objet à moins de 5 cm.
+    presence = distanceCm <= (ouvertureAuto ? DIST_PRESENCE_CM : DIST_RECONNAISSANCE_CM);
     if (presence) tDernierePresence = maintenant;
+    if (distanceCm > DIST_RECONNAISSANCE_CM + 10) reconnaissanceArmee = true;  // la personne a reculé
   }
 
   if (systemeActif) gererEtats();
@@ -164,21 +188,33 @@ void gererEtats() {
 
   switch (etat) {
     case VEILLE:
-      if (presence) {
+      if (presence && ouvertureAuto) {
         ouvrirPorte("Ami");
         Serial.println(F("EVT:PRESENCE_DETECTEE"));
+      } else if (presence && reconnaissanceArmee) {
+        demanderVisage();
       }
       break;
 
     case PRESENCE:
-      if (millis() - tDernierePresence > DELAI_RETOUR_VEILLE) {
+      if (!ouvertureAuto && presence && reconnaissanceArmee) {
+        demanderVisage();
+      } else if (millis() - tDernierePresence > DELAI_RETOUR_VEILLE) {
         changerEtat(VEILLE);
         Serial.println(F("EVT:VEILLE"));
       }
       break;
 
+    case RECONNAISSANCE:
+      if (ecoule > DELAI_REPONSE_PC) {
+        Serial.println(F("INFO:Pas de reponse du PC"));
+        refuserAcces();  // par sécurité, la porte reste fermée
+      }
+      break;
+
     case OUVERTE:
-      if (!presence && ecoule > DUREE_OUVERTURE) fermerPorte();
+      // La porte ne se referme pas sur quelqu'un qui est dans le passage
+      if (ecoule > DUREE_OUVERTURE && distanceCm > DIST_SECURITE_CM) fermerPorte();
       break;
 
     case REFUSEE:
@@ -201,16 +237,18 @@ void changerEtat(Etat nouveau) {
   lcdAMettreAJour = true;
 }
 
+// Mode visage : quelqu'un s'approche, on demande au PC de reconnaître son visage
+void demanderVisage() {
+  reconnaissanceArmee = false;
+  changerEtat(RECONNAISSANCE);
+  Serial.println(F("EVT:VISAGE_DEMANDE"));
+}
+
 void ouvrirPorte(const String& nom) {
   nomVisiteur = nom;
   angleCible = ANGLE_OUVERT;
   changerEtat(OUVERTE);
-  melodie = nullptr;
-  if (buzzerActif) {
-    tone(PIN_BUZZER, 1000, 3000);
-  } else {
-    noTone(PIN_BUZZER);
-  }
+  jouerMelodie(MELODIE_MAGIQUE, 7, 120);  // seulement si le buzzer est activé (BUZZER:ON)
   Serial.print(F("EVT:PORTE_OUVERTE:"));
   Serial.println(nom);
 }
@@ -286,14 +324,16 @@ void setLeds(bool verte, bool rouge) {
 }
 
 void gererLeds() {
+  digitalWrite(PIN_LED_ETAT, systemeActif);   // LED de la carte : système ON / OFF
   if (!ledsAutomatiques) return;
   if (!systemeActif) {             // système OFF : tout est éteint
     setLeds(false, false);
     return;
   }
   switch (etat) {
-    case OUVERTE: setLeds(true, false);                 break;
-    case REFUSEE: setLeds(false, (millis() / 200) % 2); break;  // rouge clignotant
+    case OUVERTE:        setLeds(true, false);                 break;
+    case RECONNAISSANCE: setLeds(false, (millis() / 250) % 2); break;  // rouge lent : analyse
+    case REFUSEE:        setLeds(false, (millis() / 200) % 2); break;  // rouge clignotant
     default:      setLeds(false, true);                 break;  // porte fermée
   }
 }
@@ -397,11 +437,14 @@ void majAffichage() {
     return;
   }
   switch (etat) {
-    case VEILLE:   afficher("Porte fermer", "Systeme ON");   break;
-    case PRESENCE: afficher("Bonjour !", "Bienvenue ici");   break;
-    case OUVERTE:  afficher("Porte ouverte", nomVisiteur);   break;
-    case REFUSEE:  afficher("Acces refuse", "Desole...");    break;
-    
+    case VEILLE:
+      if (ouvertureAuto) afficher("Porte fermer", "Systeme ON");
+      else               afficher("Porte magique", "Approchez-vous");   // mode visage
+      break;
+    case PRESENCE:       afficher("Bonjour !", "Bienvenue ici");   break;
+    case RECONNAISSANCE: afficher("Regardez la", "camera...");     break;
+    case OUVERTE:        afficher("Porte ouverte", nomVisiteur);   break;
+    case REFUSEE:        afficher("Acces refuse", "Desole...");    break;
   }
 }
 
@@ -461,6 +504,14 @@ void traiterCommande(const String& cmd) {
     Serial.println(F("EVT:LED_AUTOMATIQUE"));
   } else if (cmd.startsWith("BUZZ:")) {
     reglerAlarme(cmd.substring(5).toInt());
+  } else if (cmd == "AUTO:ON" || cmd == "AUTO:OFF") {
+    // Itération 4 : AUTO:OFF, l'ultrason ne doit plus ouvrir la porte sans visage reconnu
+    ouvertureAuto = (cmd == "AUTO:ON");
+    reconnaissanceArmee = true;
+    lcdAMettreAJour = true;
+  } else if (cmd.startsWith("SERVO:")) {
+    // Réglage du servo (reglage_servo.py) : va à l'angle demandé, entre 0 et 180
+    angleCible = constrain(cmd.substring(6).toInt(), 0, 180);
   } else if (cmd.length() > 0) {
     Serial.print(F("INFO:Commande inconnue "));
     Serial.println(cmd);
@@ -482,6 +533,8 @@ void envoyerStatus() {
   Serial.print(ledRouge);
   Serial.print(F(",ledV="));
   Serial.print(ledVerte);
+  Serial.print(F(",auto="));
+  Serial.print(ouvertureAuto);
   Serial.print(F(",bouton="));
   Serial.println(digitalRead(PIN_BOUTON) == LOW ? 0 : 1);
 }

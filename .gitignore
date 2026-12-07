@@ -4,3 +4,6 @@ venv/
 venv*/
 __pycache__/
 *.pyc
+# Itération 4 : photos des visiteurs et journal des accès (restent sur cet ordinateur)
+porte magique/photos/
+porte magique/journal.csv

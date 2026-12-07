@@ -6,6 +6,8 @@ Vérifie, dans l'ordre :
     2. MediaPipe (avec le correctif des accents) et la librairie quickHand
     3. la reconnaissance des 9 gestes (mains simulées)
     4. la validation des gestes (maintien de 0,7 s)
+   4b. itération 4 : reconnaissance faciale (FaceNet, scikit-learn, pandas)
+       et décisions (ouvrir, refuser, attendre)
     5. la caméra et la détection des mains en direct
     6. l'Arduino : chaque commande série et la réponse réelle de la carte
     7. les deux objets ALIOT : connexion, écriture et relecture dans leur projet
@@ -74,6 +76,10 @@ import numpy as np
 import iteration3_gestes as g
 import porte_utils
 import tableau_aliot
+from reglage_servo import lire_angles_du_code
+
+# Angles du servo tels qu'écrits dans porte_magique.ino (réglés avec reglage_servo.py)
+ANGLE_FERME, ANGLE_OUVERT = lire_angles_du_code()
 
 try:
     g.corriger_chemin_mediapipe()
@@ -150,6 +156,92 @@ verifier("Validation", "Changement de geste trop vite (< 1 s) : bloqué", s.mett
 time.sleep(g.DELAI_ENTRE_ACTIONS)
 verifier("Validation", "Après le délai : le nouveau geste passe", s.mettre_a_jour("UN") == "UN")
 
+# ---------------------------------------------------------------------------
+titre("4b. Itération 4 : reconnaissance faciale")
+import shutil
+import tempfile
+from pathlib import Path
+
+import iteration4_visage as v
+import reconnaissance
+
+for nom in ("torch", "facenet_pytorch", "sklearn", "pandas"):
+    try:
+        verifier("Visages", f"import {nom}", True, getattr(__import__(nom), "__version__", "ok"))
+    except Exception as erreur:
+        verifier("Visages", f"import {nom}", False, str(erreur))
+
+# Validation croisée : on inscrit Junior avec 29 photos sur 30, puis on lui
+# montre la 30e, qu'il n'a jamais vue.
+photos_junior = sorted((reconnaissance.DOSSIER_VISAGES / "Junior").glob("*.jpg"))
+verifier("Visages", "Photos d'inscription de Junior", len(photos_junior) >= 10, f"{len(photos_junior)} photos")
+try:
+    dossier_test = Path(tempfile.mkdtemp())
+    (dossier_test / "Junior").mkdir()
+    for photo in photos_junior[:-1]:
+        shutil.copy(photo, dossier_test / "Junior" / photo.name)
+    r = reconnaissance.ReconnaisseurVisages(dossier=dossier_test)
+    verifier("Visages", "FaceNet chargé et entraîné (scikit-learn)", r.classifieur is not None,
+             f"{len(r.manifeste)} photos dans le manifeste pandas")
+    verifier("Visages", "Manifeste pandas : photos par personne", r.personnes() == {"Junior": len(photos_junior) - 1})
+    nom, distance = r.identifier(reconnaissance.lire_image(photos_junior[-1]))
+    verifier("Visages", "Photo jamais vue de Junior : reconnue", nom == "Junior", f"distance {distance:.3f}")
+    bruit = np.random.default_rng(0).integers(0, 255, (160, 160, 3), dtype=np.uint8)
+    nom, distance = r.identifier(bruit)
+    verifier("Visages", "Image de bruit : inconnue", nom is None, f"distance {distance:.3f}")
+    shutil.rmtree(dossier_test, ignore_errors=True)
+except Exception as erreur:
+    verifier("Visages", "Reconnaissance faciale", False, str(erreur))
+
+# Décisions : ouvrir, refuser ou attendre
+junior = [(0, 0, 100, 100, "Junior", 0.2)]
+inconnu = [(0, 0, 100, 100, None, 0.8)]
+d = v.Decideur()
+decisions = [d.mettre_a_jour(junior) for _ in range(v.IMAGES_CONSECUTIVES)]
+verifier("Visages", f"Junior reconnu {v.IMAGES_CONSECUTIVES} images de suite : porte ouverte",
+         decisions[-1] == ("AUTORISE", "Junior") and decisions[:-1] == [None] * (v.IMAGES_CONSECUTIVES - 1))
+verifier("Visages", "Junior toujours devant : pas de 2e ouverture", d.mettre_a_jour(junior) is None)
+d = v.Decideur()
+verifier("Visages", "Inconnu qui arrive : on attend", d.mettre_a_jour(inconnu) is None)
+d.debut_inconnu -= v.DUREE_INCONNU_S
+verifier("Visages", f"Inconnu pendant {v.DUREE_INCONNU_S:.0f} s : accès refusé", d.mettre_a_jour(inconnu) == ("REFUSE", None))
+d = v.Decideur()
+d.mettre_a_jour(inconnu)
+d.debut_inconnu -= v.DUREE_INCONNU_S
+verifier("Visages", "Inconnu + personne autorisée : pas de refus", d.mettre_a_jour(inconnu + junior) is None)
+d = v.Decideur()
+suite = [d.mettre_a_jour(junior), d.mettre_a_jour([]), d.mettre_a_jour(junior), d.mettre_a_jour(junior)]
+verifier("Visages", "Une image sans visage (détection ratée) ne remet pas le compteur à zéro",
+         suite == [None, None, None, ("AUTORISE", "Junior")])
+
+# Le visage n'est jugé que quand l'Arduino le demande (quelqu'un à moins de 40 cm)
+originaux = {nom: getattr(porte_utils, nom) for nom in ("est_connecte", "get_etat", "get_actif", "get_distance")}
+cas = [
+    # (connecté, état, système ON, distance, demande reçue il y a (s), jugé ?, description)
+    (False, "VEILLE", True, None, 99, True, "pas d'Arduino : on juge toujours"),
+    (True, "RECONNAISSANCE", True, 30, 99, True, "Arduino en RECONNAISSANCE"),
+    (True, "VEILLE", True, 30, 0.2, True, "EVT:VISAGE_DEMANDE reçu à l'instant"),
+    (True, "VEILLE", True, 200, 99, False, "personne devant la porte"),
+    (True, "OUVERTE", True, 10, 99, False, "porte déjà ouverte"),
+    (True, "VEILLE", False, 30, 99, True, "porte verrouillée + quelqu'un proche"),
+    (True, "VEILLE", False, 200, 99, False, "porte verrouillée, personne"),
+]
+for connecte, etat, actif, distance, il_y_a, attendu, description in cas:
+    porte_utils.est_connecte = lambda c=connecte: c
+    porte_utils.get_etat = lambda e=etat: e
+    porte_utils.get_actif = lambda a=actif: a
+    porte_utils.get_distance = lambda d=distance: d
+    verifier("Visages", f"Visage {'jugé' if attendu else 'ignoré'} : {description}",
+             v.visage_demande(time.time() - il_y_a) == attendu)
+for nom, fonction in originaux.items():
+    setattr(porte_utils, nom, fonction)
+
+# Tableau de bord : une action LED renvoyée en boucle ne bloque pas les LED
+verifier("ALIOT", "Action LED isolée : acceptée", tableau_aliot.pas_en_rafale("test_led"))
+verifier("ALIOT", "Même action 1 s plus tard (boucle) : ignorée", not tableau_aliot.pas_en_rafale("test_led"))
+tableau_aliot._derniere_action["test_led"] -= tableau_aliot.ANTI_RAFALE_S + 1
+verifier("ALIOT", "Même action après une pause : acceptée", tableau_aliot.pas_en_rafale("test_led"))
+
 # Option --logiciel : seulement les tests 1 à 4 (sans caméra, Arduino ni ALIOT),
 # par exemple pendant que la porte tourne déjà.
 if "--logiciel" in sys.argv:
@@ -220,6 +312,16 @@ if verifier("Arduino", "Connexion série", attendre(porte_utils.est_connecte, 8)
     porte_utils.leds_automatiques()
     verifier("Arduino", "LED automatiques (4 doigts)", attendre(porte_utils.get_led_rouge))
 
+    porte_utils.ouverture_automatique(False)
+    verifier("Arduino", "Itération 4 : l'ultrason n'ouvre plus la porte seul (AUTO:OFF)",
+             attendre(lambda: porte_utils.get_ouverture_automatique() is False))
+    verifier("Arduino", "Mode visage : LCD « Porte magique / Approchez-vous »",
+             attendre(lambda: porte_utils.get_lcd() == ("Porte magique", "Approchez-vous")),
+             f"LCD {porte_utils.get_lcd()}")
+    porte_utils.ouverture_automatique(True)
+    verifier("Arduino", "Ouverture automatique par l'ultrason rétablie (AUTO:ON)",
+             attendre(lambda: porte_utils.get_ouverture_automatique() is True))
+
     porte_utils.afficher_lcd("Test LCD", "Bonjour")
     verifier("Arduino", "Message sur le LCD", attendre(lambda: porte_utils.get_lcd() == ("Test LCD", "Bonjour")))
 
@@ -233,8 +335,8 @@ if verifier("Arduino", "Connexion série", attendre(porte_utils.est_connecte, 8)
     porte_utils.ouvrir("Test")
     verifier("Arduino", "Ouvrir la porte (main ouverte)",
              attendre(lambda: porte_utils.get_etat() == "OUVERTE" and porte_utils.get_led_verte()))
-    verifier("Arduino", "Servo (broche 9) : la porte s'ouvre (60°)",
-             attendre(lambda: porte_utils.get_angle() == 60, 5), f"{porte_utils.get_angle()}°")
+    verifier("Arduino", f"Servo (broche 9) : la porte s'ouvre ({ANGLE_OUVERT}°)",
+             attendre(lambda: porte_utils.get_angle() == ANGLE_OUVERT, 5), f"{porte_utils.get_angle()}°")
     porte_utils.fermer()
     verifier("Arduino", "Fermer la porte (poing)",
              attendre(lambda: porte_utils.get_etat() != "OUVERTE" and porte_utils.get_led_rouge()))
@@ -246,8 +348,8 @@ if verifier("Arduino", "Connexion série", attendre(porte_utils.est_connecte, 8)
     verifier("Arduino", "Porte verrouillée + main ouverte : accès refusé",
              porte_utils.get_lcd() == ("Acces refuse", "Porte verrouill.") and porte_utils.get_etat() != "OUVERTE",
              f"LCD {porte_utils.get_lcd()}")
-    verifier("Arduino", "Accès refusé : la porte reste fermée (servo à 155°)",
-             attendre(lambda: porte_utils.get_angle() == 155, 3), f"{porte_utils.get_angle()}°")
+    verifier("Arduino", f"Accès refusé : la porte reste fermée (servo à {ANGLE_FERME}°)",
+             attendre(lambda: porte_utils.get_angle() == ANGLE_FERME, 3), f"{porte_utils.get_angle()}°")
 
 # ---------------------------------------------------------------------------
 titre("7. Objets ALIOT (projets ALIVEcode)")
@@ -262,8 +364,12 @@ for objet in tableau_aliot.objets:
         continue
     valeur = int(time.time())
     objet.update_doc({"/doc/test_connexion": valeur})
-    time.sleep(2)
-    relu = objet.get_doc("/doc/test_connexion")
+    # Le serveur ALIVEcode met parfois quelques secondes à enregistrer
+    for _ in range(6):
+        time.sleep(1)
+        relu = objet.get_doc("/doc/test_connexion")
+        if relu == valeur:
+            break
     verifier("ALIOT", f"{nom} : relié à un projet (écriture puis relecture du document)",
              relu == valeur, f"relu {relu}")
 

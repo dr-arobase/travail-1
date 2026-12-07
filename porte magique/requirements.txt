@@ -3,3 +3,10 @@ opencv-python==4.11.0.86
 numpy==1.26.4
 pyserial
 aliot-py
+# Itération 4 (reconnaissance faciale). Version CPU de PyTorch :
+#   pip install torch==2.2.2 torchvision==0.17.2 --index-url https://download.pytorch.org/whl/cpu
+torch==2.2.2
+torchvision==0.17.2
+facenet-pytorch==2.6.0
+pandas
+scikit-learn

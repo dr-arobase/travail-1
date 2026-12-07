@@ -1,8 +1,10 @@
-# Démarre la porte magique (itération 3) : active l'environnement Python
-# puis lance le contrôle par gestes. Utilisation, depuis ce dossier :
-#     .\demarrer.ps1
+# Démarre la porte magique : active l'environnement Python puis lance le
+# programme. Utilisation, depuis ce dossier :
+#     .\demarrer.ps1                         itération 3 (gestes)
+#     .\demarrer.ps1 iteration4_visage.py    itération 4 (visages)
 # Si PowerShell bloque les scripts :
 #     Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+param([string]$programme = "iteration3_gestes.py")
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -17,4 +19,4 @@ $env:PORTE_OBJETS = "porte_magique,rasp_door"
 # 3. Lancer la porte
 Write-Host "Environnement actif : $(python --version)" -ForegroundColor Magenta
 Write-Host "Demarrage de la porte magique... (q ou Echap pour quitter)" -ForegroundColor Magenta
-python "iteration3_gestes.py"
+python $programme

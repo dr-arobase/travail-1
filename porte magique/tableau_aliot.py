@@ -122,9 +122,11 @@ def _envoyer_en_continu():
         champs = _etat_de_la_porte()
         for objet in connectes:
             try:
+                # Les LED passent seulement par le document (/doc/ledV, /doc/ledR) :
+                # un update_component sur un composant LED « contrôlé » lui fait
+                # renvoyer l'action allumer_led_rouge chaque seconde, ce qui bloquait
+                # les LED de l'Arduino en mode manuel.
                 objet.update_doc(champs)
-                objet.update_component("led_stateV", champs["/doc/ledV"])
-                objet.update_component("led_stateR", champs["/doc/ledR"])
                 objet.update_component("distance", champs["/doc/distance"])
             except Exception as erreur:   # une coupure réseau ne doit pas arrêter la porte
                 print(f"ALIOT : envoi impossible à « {objet.name} » ({erreur}).")
@@ -136,6 +138,22 @@ def _texte_recu(data, cle="message"):
 
 def _vrai(valeur):
     return valeur in (True, "true", "True", 1, "1")
+
+
+ANTI_RAFALE_S = 3.0      # une même action LED répétée plus vite que ça est ignorée
+_derniere_action = {}
+
+
+def pas_en_rafale(action_id):
+    """False si la même action est arrivée il y a moins de ANTI_RAFALE_S secondes.
+    Un composant du tableau de bord qui renvoie son action en boucle (une fois par
+    seconde) ne doit pas bloquer les LED de la porte en mode manuel."""
+    maintenant = time.time()
+    precedente = _derniere_action.get(action_id, 0.0)
+    _derniere_action[action_id] = maintenant
+    if maintenant - precedente < ANTI_RAFALE_S:
+        return False
+    return True
 
 
 def _enregistrer_actions(objet):
@@ -175,16 +193,19 @@ def _enregistrer_actions(objet):
     # --- LED ---
     @action("allumer_led_rouge")
     def allumer_led_rouge(data):
-        porte_utils.regler_led_rouge(True)
+        if pas_en_rafale("allumer_led_rouge"):
+            porte_utils.regler_led_rouge(True)
 
     @action("allumer_led_verte")
     def allumer_led_verte(data):
-        porte_utils.regler_led_verte(True)
+        if pas_en_rafale("allumer_led_verte"):
+            porte_utils.regler_led_verte(True)
 
     @action("allumer_leds")
     def allumer_leds(data):
-        porte_utils.regler_led_rouge(True)
-        porte_utils.regler_led_verte(True)
+        if pas_en_rafale("allumer_leds"):
+            porte_utils.regler_led_rouge(True)
+            porte_utils.regler_led_verte(True)
 
     @action("eteindre_leds")
     def eteindre_leds(data):

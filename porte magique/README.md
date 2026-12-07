@@ -5,6 +5,7 @@ Raspberry Pi (ou un PC) la contrôle par le port série (9600 bauds).
 
 - **Itération 2** : tableau de bord ALIOT (`iteration2.py`).
 - **Itération 3** : contrôle de la porte avec les gestes de la main grâce à MediaPipe (`iteration3_gestes.py`).
+- **Itération 4** : la porte reconnaît les visages autorisés (FaceNet + scikit-learn + pandas, `iteration4_visage.py`).
 
 ## Fichiers
 
@@ -14,14 +15,21 @@ Raspberry Pi (ou un PC) la contrôle par le port série (9600 bauds).
 | [porte_utils.py](porte_utils.py) | Communication série avec l'Arduino, utilisée par tous les programmes Python |
 | [quickHand.py](quickHand.py) | Librairie de détection des mains créée en classe |
 | [iteration3_gestes.py](iteration3_gestes.py) | **Itération 3** : les gestes contrôlent la porte |
+| [iteration4_visage.py](iteration4_visage.py) | **Itération 4** : la reconnaissance faciale ouvre la porte |
+| [reconnaissance.py](reconnaissance.py) | Itération 4 : FaceNet (PyTorch) + KNN (scikit-learn) + manifeste (pandas), travail d'Ernst Junior |
+| [enregistrer_visage.py](enregistrer_visage.py) | Itération 4 : ajoute une personne autorisée (30 photos de son visage) |
+| [visages/](visages/) | Photos des personnes autorisées, un dossier par personne |
+| [camera.py](camera.py) | Caméra du Pi ou webcam, partagée par les itérations 3 et 4 |
+| [reglage_servo.py](reglage_servo.py) / [reglage_servo.bat](reglage_servo.bat) | Petite fenêtre pour trouver les angles du servo (porte fermée / ouverte) avec + et -, puis les écrire dans le code Arduino |
 | [tableau_aliot.py](tableau_aliot.py) | Itération 3 : envoie le geste et l'état de la porte aux 2 objets ALIOT (`rasp_door` et `porte_magique`) |
 | [tester_tout.py](tester_tout.py) | Teste tout : environnement, MediaPipe, gestes, caméra, Arduino (avec le servo), objets ALIOT |
 | [iteration2.py](iteration2.py) | Itération 2 : tableau de bord ALIOT |
 | [log.py](log.py) | Itération 2 : version simplifiée pour ALIOT |
 | [config.ini](config.ini) | Identifiants des objets ALIOT |
 | [requirements.txt](requirements.txt) | Librairies Python à installer |
-| [demarrer.ps1](demarrer.ps1) / [demarrer.bat](demarrer.bat) | Activent l'environnement et lancent la porte (double-clic sur le .bat) |
-| `venv/` | Environnement Python (MediaPipe, OpenCV, pyserial, aliot) |
+| [demarrer.bat](demarrer.bat) / [demarrer_visage.bat](demarrer_visage.bat) | Double-clic : lance l'itération 3 (gestes) / l'itération 4 (visages) |
+| [demarrer.ps1](demarrer.ps1) | Active l'environnement et lance le programme demandé |
+| `venv/` | Environnement Python (MediaPipe, OpenCV, PyTorch, scikit-learn, pandas, pyserial, aliot) |
 | [video et photos/](video%20et%20photos/) | Vidéo de démonstration et photos du montage |
 
 Tout le projet est dans ce dossier : il suffit de le copier pour le remettre.
@@ -35,7 +43,7 @@ Tout le projet est dans ce dossier : il suffit de le copier pour le remettre.
 | LED rouge | **6** (+ résistance 220 Ω) |
 | LED verte | **7** (+ résistance 220 Ω) |
 | Servomoteur SG90 (ouvre la porte) | signal **9**, rouge au 5V, marron au GND |
-| Bouton poussoir (ON / OFF) | **10** (l'autre patte au GND) |
+| Bouton poussoir (ON / OFF) | une patte sur **8**, l'autre sur **A2** (A2 sert de GND dans le code) |
 | Écran LCD 16x2 I2C | SDA **A4**, SCL **A5** |
 | Caméra | Port CSI du Raspberry Pi, ou webcam USB |
 
@@ -43,7 +51,7 @@ Tout le projet est dans ce dossier : il suffit de le copier pour le remettre.
 
 | Geste | Action sur la porte |
 |---|---|
-| Main ouverte (5 doigts) | Ouvre la porte : servo de 155° (fermée) à 60° (ouverte), LED verte, LCD « Porte ouverte », mélodie |
+| Main ouverte (5 doigts) | Ouvre la porte : servo de 148° (fermée) à 52° (ouverte), LED verte, LCD « Porte ouverte », mélodie |
 | Poing fermé | Ferme la porte |
 | 1 doigt (index) | Allume la LED rouge |
 | 2 doigts | Allume la LED verte |
@@ -54,7 +62,7 @@ Tout le projet est dans ce dossier : il suffit de le copier pour le remettre.
 | Deux mains ouvertes | Mode fête : les LED clignotent à tour de rôle, avec une mélodie |
 
 **Accès refusé** : si la porte est verrouillée (système OFF, avec 👎 ou le bouton),
-la main ouverte ne l'ouvre pas. Le servo reste à 155° (fermée), l'écran affiche « Acces refuse »,
+la main ouverte ne l'ouvre pas. Le servo reste à 148° (fermée), l'écran affiche « Acces refuse »,
 la LED rouge clignote et le buzzer joue la mélodie de refus.
 
 Fonctionnement :
@@ -68,6 +76,45 @@ Fonctionnement :
 Amélioration de la librairie : `fingersList()` compare des **distances** au lieu
 des coordonnées x et y. Le comptage des doigts marche donc même si la main est
 penchée, et peu importe que ce soit la main gauche ou la main droite.
+
+## Itération 4 : la reconnaissance faciale
+
+Le code Arduino mélange la porte magique d'origine (version d'Ernst, faite pour
+la reconnaissance faciale) et la version des itérations 2 et 3.
+
+| Situation | Ce que fait la porte |
+|---|---|
+| Personne devant la porte | LCD « Porte magique / Approchez-vous », LED rouge (porte fermée) |
+| Quelqu'un à moins de **40 cm** (ultrason) | L'Arduino passe en **RECONNAISSANCE** : LCD « Regardez la camera... », LED rouge qui clignote, bip, et il demande le visage au PC (`EVT:VISAGE_DEMANDE`) |
+| Visage autorisé, reconnu 3 images de suite | S'ouvre : servo à 52°, LED verte, LCD « Porte ouverte / <nom> », mélodie, photo `photos/autorise_<nom>_...jpg` |
+| Visage inconnu pendant 4 secondes | Accès refusé : LED rouge qui clignote, LCD « Acces refuse », son de refus, photo `photos/inconnu_...jpg` |
+| Le PC ne répond pas en 8 s | L'Arduino refuse l'accès tout seul (sécurité) |
+| Porte verrouillée (système OFF, bouton) | Personne n'entre, même autorisé : LCD « Acces refuse / Porte verrouill. » |
+
+Sécurité : pendant l'itération 4, l'ultrason **n'ouvre plus la porte tout seul**
+(commande `AUTO:OFF`) ; la porte **ne se referme pas sur quelqu'un** à moins de 15 cm ;
+après une décision, il faut **reculer** (plus de 50 cm) pour réessayer. La LED de la
+carte (broche 13) montre si le système est ON.
+
+Comment ça marche (`reconnaissance.py`, travail d'Ernst Junior) :
+
+1. **OpenCV** (détecteur de Haar) trouve les visages dans l'image.
+2. **FaceNet** (réseau de neurones déjà entraîné, **PyTorch**) transforme chaque visage en un vecteur de 512 nombres. Deux photos de la même personne donnent des vecteurs proches.
+3. **pandas** construit le manifeste des photos d'inscription (`visages/<nom>/*.jpg`) et compte les photos par personne.
+4. **scikit-learn** (KNN, 1 voisin, distance cosinus) cherche la photo inscrite la plus proche. Au-dessus de 0,25, le visage est **inconnu** (seuil calibré avec de vraies photos, voir `SEUIL_DISTANCE`).
+
+Une seule décision par personne : il faut qu'elle parte de la caméra (2 s) avant
+une nouvelle décision, et il y a au moins 8 s entre deux décisions. Chaque décision
+est notée dans `journal.csv` et envoyée aux tableaux de bord ALIOT.
+
+**Ajouter une personne autorisée** (30 photos de son visage, depuis ce dossier) :
+
+```powershell
+.\venv\Scripts\python.exe enregistrer_visage.py Massyle
+```
+
+Puis touche **t** dans la fenêtre de l'itération 4 (ou relancer le programme).
+Au premier lancement, FaceNet télécharge ses poids (environ 110 Mo) : il faut Internet une fois.
 
 ## Lancer le programme
 
@@ -130,7 +177,7 @@ connexion des 2 objets ALIOT à leur projet. Avec `--logiciel`, seulement les te
 | Les 9 gestes avec une vraie main (webcam du PC) | Tous reconnus et suivis de la bonne action (journal du programme) |
 | Vitesse de la détection (webcam du PC) | **27,8 images par seconde** |
 | Temps de réaction | Environ **0,7 s** (le geste doit être tenu) + 0,1 s pour l'Arduino |
-| Servo | Passe de 155° (fermée) à 60° (ouverte) en environ **1,4 s** |
+| Servo | Passe de 148° (fermée) à 52° (ouverte) en environ **1,4 s** (angles réglés avec `reglage_servo.py`) |
 | Commandes Arduino (LED, LCD, buzzer, servo, système ON/OFF) | Toutes vérifiées avec la réponse réelle de la carte (`tester_tout.py` : 53 / 53) |
 | Tableaux de bord ALIOT | Les 2 objets (`porte_magique`, `rasp_door`) connectés et reliés à leur projet |
 

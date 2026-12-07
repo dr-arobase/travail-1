@@ -22,6 +22,7 @@ _distance = None
 _angle = None
 _led_r = False
 _led_v = False
+_auto = True
 _lcd = None
 _evenements = []
 
@@ -131,8 +132,45 @@ def leds_automatiques():
     return _envoyer("LED:AUTO\n")
 
 
+def ouverture_automatique(actif):
+    """True : l'ultrason ouvre la porte tout seul (objet à moins de 5 cm).
+    False : seul le programme ouvre (itération 4, visage reconnu)."""
+    return _envoyer("AUTO:ON\n" if actif else "AUTO:OFF\n")
+
+
+def get_ouverture_automatique():
+    with _lock:
+        return _auto
+
+
+def regler_servo(angle):
+    """Place le servo à cet angle (0 à 180), pour le régler (reglage_servo.py)."""
+    return _envoyer(f"SERVO:{int(angle)}\n")
+
+
 def est_connecte():
     return _serial is not None and _lecture_active.is_set()
+
+
+def port():
+    """Nom du port de l'Arduino (ex. COM6), ou None."""
+    return _serial.port if _serial is not None else None
+
+
+def liberer_port():
+    """Libère le port série (par exemple pour téléverser un nouveau code)."""
+    global _serial
+    _lecture_active.clear()
+    time.sleep(1.2)                 # le fil de lecture s'arrête (timeout de 1 s)
+    with _lock:
+        if _serial is not None:
+            _serial.close()
+            _serial = None
+
+
+def connecter():
+    """Ouvre de nouveau le port série. Retourne True si l'Arduino répond."""
+    return _connecter()
 
 
 def set_systeme(state):
@@ -230,9 +268,10 @@ def _read_data():
     angle = _read_value(parts, {"angle"})
     led_r = _read_value(parts, {"ledr"})
     led_v = _read_value(parts, {"ledv"})
+    auto = _read_value(parts, {"auto"})
 
     with _lock:
-        global _actif, _etat, _presence, _distance, _angle, _led_r, _led_v
+        global _actif, _etat, _presence, _distance, _angle, _led_r, _led_v, _auto
         if actif is not None:
             _actif = actif == "1"
         if etat is not None:
@@ -247,6 +286,8 @@ def _read_data():
             _led_r = led_r == "1"
         if led_v is not None:
             _led_v = led_v == "1"
+        if auto is not None:
+            _auto = auto == "1"
 
 
 def _read_from_serial():
