@@ -1,0 +1,75 @@
+PORTE MAGIQUE - DÉMARRER SUR LINUX (RASPBERRY PI OU PC), À LA MAIN
+===================================================================
+
+
+1. UNE SEULE FOIS : INSTALLER
+-----------------------------
+
+Récupérer le projet :
+
+    git clone https://github.com/dr-arobase/travail-1.git
+    cd "travail-1/porte magique"
+
+Paquets du système (caméra du Pi, fenêtre de réglage du servo) :
+
+    sudo apt update
+    sudo apt install python3-venv python3-picamera2 python3-tk
+
+Droit d'utiliser le port USB de l'Arduino, puis redémarrer :
+
+    sudo usermod -a -G dialout $USER
+    sudo reboot
+
+Après le redémarrage, créer l'environnement Python
+(--system-site-packages : il voit picamera2, installé par apt) :
+
+    cd "travail-1/porte magique"
+    python3 -m venv --system-site-packages venv
+    source venv/bin/activate
+
+Installer les librairies (long : PyTorch est gros) :
+
+    pip install --upgrade pip
+    pip install torch==2.2.2 torchvision==0.17.2 --index-url https://download.pytorch.org/whl/cpu
+    pip install -r requirements.txt
+
+
+2. À CHAQUE FOIS : DÉMARRER
+---------------------------
+
+    cd "travail-1/porte magique"
+    source venv/bin/activate
+    export PORTE_OBJETS="porte_magique,rasp_door"
+    python iteration4_visage.py
+
+(le terminal affiche (venv) quand l'environnement est actif)
+
+Les autres programmes se lancent de la même façon :
+
+    python iteration3_gestes.py           itération 3 : gestes
+    python iteration4_visage.py           itération 4 : visages
+    python enregistrer_visage.py Prenom   ajouter une personne
+    python reglage_servo.py               régler les angles du servo
+    python tester_tout.py                 tous les tests
+
+Pour quitter : touche q dans la fenêtre, puis "deactivate" pour sortir de
+l'environnement.
+
+Ou tout en une commande (crée l'environnement au premier lancement) :
+
+    ./demarrer.sh iteration4_visage.py
+
+
+3. À SAVOIR
+-----------
+
+- L'Arduino se branche en USB sur le Pi. Le port (/dev/ttyACM0) est trouvé tout
+  seul. Sinon : export PORTE_PORT=/dev/ttyACM0
+- Le code Arduino se téléverse depuis le PC Windows, avant de brancher la carte
+  sur le Pi.
+- Les fenêtres (caméra, réglage du servo) ont besoin du bureau du Pi : lancer les
+  programmes depuis l'écran du Pi ou par VNC, pas par SSH.
+- export PORTE_OBJETS="porte_magique,rasp_door" connecte les 2 objets ALIOT
+  (sous Windows, demarrer.bat le fait tout seul).
+- Sur le Pi, c'est plus lent qu'au PC, surtout la reconnaissance faciale :
+  un Pi 4 ou 5 avec 4 Go de RAM ou plus est conseillé.
